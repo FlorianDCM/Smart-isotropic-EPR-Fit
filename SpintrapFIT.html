@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpintrapFIT — Spin-trap spectrum simulation</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfcfb,#0f1412);--paper:light-dark(#ffffff,#151c19);--ink:light-dark(#14201b,#e3ebe6);--mut:light-dark(#5d6b65,#93a39b);--line:light-dark(#dfe5e2,#26302c);--grid:light-dark(#eef2f0,#1b2420);--pen:light-dark(#cf2a27,#ff6b5e);--res:light-dark(#4f7d93,#7fb4cc);--acc:light-dark(#14201b,#e3ebe6);--soft:light-dark(#f1f4f2,#1a221f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.num,input.n{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}
+button{min-height:38px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper);cursor:pointer;font-weight:500}
+button:hover{border-color:var(--mut)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--pen);outline-offset:1px}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}button:disabled{opacity:.45;cursor:default}
+input,select{min-height:36px;border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:0 8px;font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px max(3vw,14px);border-bottom:1px solid var(--line);background:var(--paper)}
+header h1{font-size:22px;line-height:1.1;margin:0;font-weight:700;letter-spacing:-.01em}header h1 span{color:var(--pen)}
+header p{margin:0;color:var(--mut);font-size:14px;flex:1 1 260px}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+#drop{position:fixed;inset:0;background:color-mix(in srgb,var(--pen) 14%,transparent);border:3px dashed var(--pen);display:none;place-items:center;font-size:22px;font-weight:600;z-index:9}
+</style>
+<header>
+  <h1>Spintrap<span>FIT</span></h1>
+  <p>Simulation and fitting of isotropic multi-species EPR spectra — spin trapping</p>
+  <div class="tools">
+    <button class="pri" id="bOpen">Open spectrum…</button>
+    <button id="bDemo">Example</button>
+  </div>
+  <input type="file" id="fSpec" multiple hidden accept=".txt,.dat,.csv,.asc,.exp,.bin,.spc,.par,.dta,.dsc,.DTA,.DSC">
+  <input type="file" id="fPar" hidden accept=".json">
+</header>
+<div id="drop">Drop the spectrum (and its .DSC / .par)</div>
+
+<style>
+.plot{padding:14px max(3vw,14px) 0}
+.ptop{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+.ptop b{font-size:15px}.lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut)}
+.lg i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.fig{position:relative;height:clamp(300px,52vh,520px);background:var(--paper);border:1px solid var(--line);border-radius:10px;touch-action:pan-y}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#rd{position:absolute;right:10px;top:8px;font-size:12.5px;color:var(--mut);pointer-events:none;background:var(--paper);padding:2px 6px;border-radius:5px}
+.sub{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mut);padding:6px 2px}
+.sub label{display:inline-flex;gap:6px;align-items:center}
+#note{font-size:13px;color:var(--mut)}
+</style>
+<section class="plot">
+  <div class="ptop"><b id="specName">—</b>
+    <div class="lg"><span><i style="background:var(--ink)"></i>Experiment</span><span><i style="background:var(--pen)"></i>Simulation</span><span><i style="background:var(--res)"></i>Residual</span></div>
+  </div>
+  <div class="fig" id="fig"><canvas id="cv"></canvas><div id="rd" class="num"></div></div>
+  <div class="sub">
+    <label><input type="checkbox" id="shComp"> Components per species</label>
+    <label><input type="checkbox" id="shRes" checked> Residual</label>
+    <span>Drag to zoom · double-click to reset</span>
+    <button id="bZoom" style="min-height:30px;padding:0 10px">Full view</button>
+    <span id="note"></span>
+  </div>
+</section>
+
+<style>
+.fitbar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:8px max(3vw,14px) 0;padding:10px 14px;background:var(--soft);border:1px solid var(--line);border-radius:10px}
+.stat{display:flex;flex-direction:column;line-height:1.15}.stat small{color:var(--mut);font-size:12px}.stat b{font-size:20px}
+.fitbar .grow{flex:1 1 220px}.fitbar .btns{display:flex;flex-wrap:wrap;gap:8px}
+#status{font-size:13px;color:var(--mut)}
+</style>
+<div class="fitbar">
+  <div class="stat"><small>Correlation R</small><b class="num" id="sR">—</b></div>
+  <div class="stat"><small>Σ residual²</small><b class="num" id="sE">—</b></div>
+  <div class="stat"><small>Simulations</small><b class="num" id="sN">0</b></div>
+  <div class="grow" id="status">Tick “fit” on the parameters to optimise.</div>
+  <div class="btns">
+    <button class="pri" id="bLMB">Fit (LMB1)</button>
+    <button id="bSPX">Fit (Simplex)</button>
+    <button id="bStop" disabled>Stop</button>
+    <button id="bUndo" disabled>Undo fit</button>
+  </div>
+</div>
+
+<style>
+.work{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px;padding:16px max(3vw,14px) 30px;align-items:start}
+@media(max-width:860px){.work{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px}
+.panel h2,.sph h2{font-size:15px;margin:0 0 10px;font-weight:600}
+.panel+.panel{margin-top:14px}
+.fld{display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:6px 10px;align-items:center;font-size:14px}
+.fld input,.fld select{width:100%}
+.fld .hint{grid-column:1/-1;font-size:12.5px;color:var(--mut);margin-top:-2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+details{font-size:14px;margin-top:10px}summary{cursor:pointer;color:var(--mut)}
+</style>
+<main class="work">
+<div>
+  <div class="panel">
+    <h2>Acquisition</h2>
+    <div class="fld">
+      <label for="iC">Center field (G)</label><input class="n" id="iC" inputmode="decimal">
+      <label for="iW">Sweep width (G)</label><input class="n" id="iW" inputmode="decimal">
+      <label for="iP">Number of points</label><input class="n" id="iP" inputmode="numeric">
+      <label for="iF">Frequency (GHz)</label><input class="n" id="iF" inputmode="decimal">
+      <label for="iH">Harmonic</label><select id="iH"><option value="0">0 (absorption)</option><option value="1">1 (derivative)</option><option value="2">2</option></select>
+      <label for="iM">Modulation amplitude (G)</label><input class="n" id="iM" inputmode="decimal">
+      <label for="iT">Time constant (ms)</label><input class="n" id="iT" inputmode="decimal">
+      <label for="iS">Sweep time (s)</label><input class="n" id="iS" inputmode="decimal">
+      <div class="hint">Modulation and time constant are modelled exactly (Bessel, RC filter); set 0 to ignore them.</div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Fitting</h2>
+    <div class="fld">
+      <label for="iA">Fit range: from (G)</label><input class="n" id="iA" inputmode="decimal">
+      <label for="iB">to (G)</label><input class="n" id="iB" inputmode="decimal">
+      <label for="iL">Baseline</label><select id="iL"><option value="none">None</option><option value="off" selected>Offset</option><option value="lin">Offset + slope</option></select>
+    </div>
+    <div class="row"><button id="bZone">Range = zoomed view</button><button id="bAll">Whole spectrum</button></div>
+    <details><summary>Simplex options</summary>
+      <div class="fld" style="margin-top:8px">
+        <label for="iRs">Restarts</label><input class="n" id="iRs" value="3" inputmode="numeric">
+        <label for="iTol">Tolerance (ftol)</label><input class="n" id="iTol" value="1e-6">
+        <label for="iIt">Max iterations</label><input class="n" id="iIt" value="4000" inputmode="numeric">
+      </div>
+    </details>
+  </div>
+  <div class="panel">
+    <h2>Files</h2>
+    <div class="row" style="margin-top:0">
+      <button id="bSaveP">Save parameters</button><button id="bLoadP">Load parameters</button>
+      <button id="bExpS">Export spectra (.txt)</button><button id="bRep">Report (.txt)</button>
+    </div>
+    <p style="font-size:12.5px;color:var(--mut);margin:10px 0 0">Supported formats: 2-column text (field, intensity) or 1 column, Bruker BES3T (.DTA + .DSC), Bruker ESP/WinEPR (.spc + .par), NIEHS binary (.exp, .bin). The session is kept in this browser.</p>
+  </div>
+</div>
+
+<style>
+.sph{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.sph .row{margin:0}
+#species{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
+.sp{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px;border-top:4px solid var(--c)}
+.sp.off{opacity:.55}
+.sp .hd{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.sp .hd input[type=text]{flex:1;font-weight:600}
+.sp .pc{font-size:13px;color:var(--mut);white-space:nowrap}
+.pg{display:grid;grid-template-columns:minmax(0,1fr) 92px 30px;gap:5px 8px;align-items:center;font-size:13.5px}
+.pg input.n{width:100%;text-align:right}
+.pg .v{width:22px;height:22px;accent-color:var(--pen)}
+.pg .hint{grid-column:1/-1;font-size:12px;color:var(--mut)}
+.pg .sep label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}.pg .sep{grid-column:1/-1;border-top:1px solid var(--line);margin:4px 0 0;padding-top:6px;font-size:12px;color:var(--mut);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cp{display:grid;grid-template-columns:minmax(0,1fr) 84px 54px 30px 30px;gap:5px 6px;align-items:center;font-size:13px}
+.cp input.n{width:100%;text-align:right}.cp select{width:100%;font-size:14px;padding:0 4px}
+.cp .x{min-height:30px;width:30px;padding:0;border:0;background:none;color:var(--mut);font-size:18px}
+.sp .ft{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.sp .ft button{min-height:32px;padding:0 10px;font-size:13px}
+.empty{padding:20px;border:1px dashed var(--line);border-radius:10px;color:var(--mut)}
+</style>
+<div>
+  <div class="sph"><h2>Radical species</h2>
+    <div class="row"><select id="preset" aria-label="Adduct"></select><button id="bAdd">Add</button></div>
+  </div>
+  <div id="species"></div>
+  <p style="font-size:12px;color:var(--mut);margin:10px 0 0">Template couplings: indicative literature values (aqueous solution), to be checked for your solvent. Ticked box = fitted parameter. Width = peak-to-peak width of the derivative.</p>
+</div>
+</main>
+
+<style>
+.about{padding:0 max(3vw,14px) 40px;color:var(--mut);font-size:13.5px;max-width:1000px}
+.about h2{font-size:15px;color:var(--ink);margin:0 0 6px}
+.about p{margin:0 0 8px}
+#dlg{position:fixed;inset:0;background:rgb(0 0 0/.4);display:none;place-items:center;z-index:10;padding:16px}
+#dlg>div{background:var(--paper);border-radius:12px;padding:16px;width:min(720px,100%);max-height:90vh;display:flex;flex-direction:column;gap:10px}
+#dlg textarea{width:100%;height:50vh;font:12px/1.4 "IBM Plex Mono",monospace;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+</style>
+<section class="about">
+  <h2>Model</h2>
+  <p>As in the NIEHS programs (D. R. Duling, <i>J. Magn. Reson. B</i> 104, 105–110, 1994), each species is computed in the Fourier domain: first-order lines from the isotropic couplings, mixed Lorentzian/Gaussian lineshape, a separate width for each nitrogen line (M = +1, 0, −1), then the effect of field modulation and time constant, inverse transform, and a linear fit of scale and baseline. LMB1 varies one parameter at a time with decreasing steps down to the spectral resolution; Simplex (Nelder–Mead) starts from vertices drawn at ±5 % and restarts several times.</p>
+  <p>The g shift is given in gauss relative to the center field; if the frequency is entered, the corresponding g value is shown. Concentrations are relative (double integral) and shown in %.</p>
+</section>
+<div id="dlg" role="dialog" aria-modal="true"><div><b id="dlgT"></b><textarea id="dlgX" readonly></textarea><div class="row" style="margin:0"><button class="pri" id="dlgC">Copy</button><button id="dlgK">Close</button></div></div></div>
+
+<script>
+// ===== SpintrapFIT engine: isotropic FT simulation (Duling, JMR B 104, 105, 1994), LMB1, Simplex, file formats =====
+const SIM = (() => {
+  const TAU = 2 * Math.PI;
+
+  function fft(re, im, inv) { // in-place radix-2
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (inv ? TAU : -TAU) / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const a = i + k, b = a + len / 2;
+          const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+
+  // Bessel J0, J1 (Numerical Recipes), Jn by upward recurrence (n <= 2 is enough)
+  function j0(x) {
+    const ax = Math.abs(x);
+    if (ax < 8) {
+      const y = x * x;
+      return (57568490574.0 + y * (-13362590354.0 + y * (651619640.7 + y * (-11214424.18 + y * (77392.33017 + y * -184.9052456))))) /
+        (57568490411.0 + y * (1029532985.0 + y * (9494680.718 + y * (59272.64853 + y * (267.8532712 + y)))));
+    }
+    const z = 8 / ax, y = z * z, xx = ax - 0.785398164;
+    const a1 = 1 + y * (-0.1098628627e-2 + y * (0.2734510407e-4 + y * (-0.2073370639e-5 + y * 0.2093887211e-6)));
+    const a2 = -0.1562499995e-1 + y * (0.1430488765e-3 + y * (-0.6911147651e-5 + y * (0.7621095161e-6 - y * 0.934935152e-7)));
+    return Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a1 - z * Math.sin(xx) * a2);
+  }
+  function j1(x) {
+    const ax = Math.abs(x);
+    if (ax < 8) {
+      const y = x * x;
+      return x * (72362614232.0 + y * (-7895059235.0 + y * (242396853.1 + y * (-2972611.439 + y * (15704.48260 + y * -30.16036606))))) /
+        (144725228442.0 + y * (2300535178.0 + y * (18583304.74 + y * (99447.43394 + y * (376.9991397 + y)))));
+    }
+    const z = 8 / ax, y = z * z, xx = ax - 2.356194491;
+    const a1 = 1 + y * (0.183105e-2 + y * (-0.3516396496e-4 + y * (0.2457520174e-5 + y * -0.240337019e-6)));
+    const a2 = 0.04687499995 + y * (-0.2002690873e-3 + y * (0.8449199096e-5 + y * (-0.88228987e-6 + y * 0.105787412e-6)));
+    const r = Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a1 - z * Math.sin(xx) * a2);
+    return x < 0 ? -r : r;
+  }
+  function jn(n, x) {
+    if (n === 0) return j0(x);
+    if (n === 1) return j1(x);
+    if (Math.abs(x) < 1e-8) return 0;
+    let a = j0(x), b = j1(x);
+    for (let k = 1; k < n; k++) { const c = 2 * k / x * b - a; a = b; b = c; }
+    return b;
+  }
+
+  // Lines of n equivalent nuclei of spin I: positions (in units of a) and normalised weights
+  function multiplet(I, n) {
+    const m = Math.round(2 * I + 1);
+    let w = [1];
+    for (let k = 0; k < n; k++) {
+      const nw = new Array(w.length + m - 1).fill(0);
+      for (let i = 0; i < w.length; i++) for (let j = 0; j < m; j++) nw[i + j] += w[i];
+      w = nw;
+    }
+    const s = w.reduce((a, b) => a + b, 0), half = (w.length - 1) / 2;
+    return w.map((v, i) => ({ m: i - half, w: v / s }));
+  }
+
+  // Stick spectrum (position relative to species centre, weight), excluding nitrogen
+  function sticks(sp) {
+    let st = [{ x: 0, w: 1 }];
+    for (const c of sp.sets) {
+      if (!(c.n > 0) || !(Math.abs(c.a) > 1e-9)) continue;
+      const mp = multiplet(c.I, c.n), out = [];
+      for (const s of st) for (const q of mp) out.push({ x: s.x + q.m * c.a, w: s.w * q.w });
+      // merge coincident lines (speeds up large multiplets)
+      out.sort((p, q) => p.x - q.x);
+      st = [];
+      for (const o of out) {
+        const l = st[st.length - 1];
+        if (l && Math.abs(l.x - o.x) < 1e-7) l.w += o.w; else st.push({ x: o.x, w: o.w });
+      }
+    }
+    return st;
+  }
+
+  // Line groups sharing a width: nitrogen (14N: 3 lines, 15N: 2) x multiplets
+  function groups(sp) {
+    const base = sticks(sp);
+    const lw = Math.max(sp.lw, 0.005);
+    if (!(sp.aN > 0)) return [{ w: lw, lines: base }];
+    const I = sp.N15 ? 0.5 : 1, mp = multiplet(I, 1);
+    const wl = sp.perLine ? Math.max(sp.lwLo, 0.005) : lw, wh = sp.perLine ? Math.max(sp.lwHi, 0.005) : lw;
+    return mp.map((q, i) => {
+      const w = I === 1 ? [wl, lw, wh][i] : [wl, wh][i];
+      return { w, lines: base.map(s => ({ x: s.x + q.m * sp.aN, w: s.w * q.w })) };
+    });
+  }
+
+  // Instrument factors in the Fourier domain: harmonic, modulation (exact Bessel), time constant
+  function instrFactor(ex, M, h) {
+    const K = M / 2 + 1, fr = new Float64Array(K), fi = new Float64Array(K);
+    const n = ex.harm | 0, Bm = Math.max(ex.modAmp || 0, 0);
+    const tauB = (ex.tc > 0 && ex.sweep > 0) ? (ex.tc / 1000) / ex.sweep * ex.range : 0;
+    for (let k = 0; k < K; k++) {
+      const nu = k / (M * h);
+      // i^n * A
+      let A;
+      if (n === 0) A = 1;
+      else if (Bm > 1e-9) A = 2 * jn(n, Math.PI * nu * Bm) / Math.pow(Bm / 2, n); // normalised to ~(i2πν)^n at low modulation
+      else A = Math.pow(TAU * nu, n);
+      let ar, ai;
+      switch (n & 3) { case 0: ar = A; ai = 0; break; case 1: ar = 0; ai = A; break; case 2: ar = -A; ai = 0; break; default: ar = 0; ai = -A; }
+      if (tauB > 0) { // 1/(1 + i 2π ν τ)
+        const b = TAU * nu * tauB, d = 1 + b * b;
+        const r = (ar + ai * b) / d, i = (ai - ar * b) / d; ar = r; ai = i;
+      }
+      fr[k] = ar; fi[k] = ai;
+    }
+    return { fr, fi, n };
+  }
+
+  // Context: padded grid used for the simulation
+  function makeCtx(ex) {
+    const N = ex.n, h = ex.range / (N - 1);
+    let M = 1; while (M < 2 * N) M <<= 1;
+    const off = Math.floor((M - N) / 2);
+    const start = ex.center - ex.range / 2 - off * h;
+    return { N, M, h, off, start, inst: instrFactor(ex, M, h), re: new Float64Array(M), im: new Float64Array(M) };
+  }
+
+  // FT spectrum (k = 0..M/2) of one species, accumulated into (Sr, Si) with weight wt
+  function addSpeciesFT(ctx, ex, sp, wt, Sr, Si) {
+    const { M, h, start } = ctx, K = M / 2 + 1, P = Math.min(Math.max(sp.lor / 100, 0), 1);
+    const c0 = ex.center + sp.g;
+    for (const gr of groups(sp)) {
+      const G = gr.w * Math.sqrt(3) / 2, s = gr.w / 2;
+      // shape: P·Lorentz + (1-P)·Gauss, unit integral
+      const shape = new Float64Array(K);
+      let kmax = K;
+      for (let k = 0; k < K; k++) {
+        const nu = k / (M * h);
+        const v = P * Math.exp(-TAU * nu * G) + (1 - P) * Math.exp(-2 * Math.PI * Math.PI * s * s * nu * nu);
+        shape[k] = v;
+        if (v < 1e-12 && k > 2) { kmax = k; break; }
+      }
+      for (const ln of gr.lines) {
+        const p = c0 + ln.x - start, a = wt * ln.w;
+        const d = -TAU * p / (M * h), dr = Math.cos(d), di = Math.sin(d);
+        let cr = 1, ci = 0;
+        for (let k = 0; k < kmax; k++) {
+          const v = a * shape[k];
+          Sr[k] += v * cr; Si[k] += v * ci;
+          const t = cr * dr - ci * di; ci = cr * di + ci * dr; cr = t;
+        }
+      }
+    }
+  }
+
+  // Simulate: returns { total, comps[] } on the N experimental points
+  function simulate(ctx, ex, species, withComps) {
+    const { M, N, off, h, inst } = ctx, K = M / 2 + 1;
+    const total = new Float64Array(N), comps = [];
+    const act = species.filter(s => !s.off);
+    const totC = act.reduce((a, s) => a + Math.max(s.conc, 0), 0) || 1;
+    const run = (list) => {
+      const Sr = new Float64Array(K), Si = new Float64Array(K);
+      for (const sp of list) addSpeciesFT(ctx, ex, sp, Math.max(sp.conc, 0) / totC, Sr, Si);
+      const re = ctx.re, im = ctx.im;
+      for (let k = 0; k < K; k++) {
+        const r = Sr[k] * inst.fr[k] - Si[k] * inst.fi[k], i = Sr[k] * inst.fi[k] + Si[k] * inst.fr[k];
+        re[k] = r; im[k] = i;
+        if (k > 0 && k < M / 2) { re[M - k] = r; im[M - k] = -i; }
+      }
+      im[0] = 0; im[M / 2] = 0;
+      fft(re, im, true);
+      const out = new Float64Array(N), sc = 1 / (M * h);
+      for (let i = 0; i < N; i++) out[i] = re[off + i] * sc;
+      return out;
+    };
+    if (withComps) {
+      for (const sp of species) {
+        if (sp.off) { comps.push(null); continue; }
+        const c = run([sp]); comps.push(c);
+        for (let i = 0; i < N; i++) total[i] += c[i];
+      }
+    } else total.set(run(act));
+    return { total, comps };
+  }
+
+  // Linear fit of scale (+ offset, + slope) and error
+  function scaleFit(exp, sim, i0, i1, base) {
+    const nb = base === 'lin' ? 3 : base === 'off' ? 2 : 1;
+    const A = Array.from({ length: nb }, () => new Float64Array(nb)), B = new Float64Array(nb);
+    const mid = (i0 + i1) / 2, half = Math.max((i1 - i0) / 2, 1), f = new Float64Array(3);
+    for (let i = i0; i <= i1; i++) {
+      f[0] = sim[i]; f[1] = 1; f[2] = (i - mid) / half;
+      for (let a = 0; a < nb; a++) { B[a] += f[a] * exp[i]; for (let b = 0; b < nb; b++) A[a][b] += f[a] * f[b]; }
+    }
+    const c = solve(A, B, nb);
+    let err = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, n = 0;
+    for (let i = i0; i <= i1; i++) {
+      const m = c[0] * sim[i] + (nb > 1 ? c[1] : 0) + (nb > 2 ? c[2] * (i - mid) / half : 0);
+      const r = exp[i] - m; err += r * r;
+      sx += m; sy += exp[i]; sxx += m * m; syy += exp[i] * exp[i]; sxy += m * exp[i]; n++;
+    }
+    const cov = sxy - sx * sy / n, R = cov / Math.sqrt(Math.max((sxx - sx * sx / n) * (syy - sy * sy / n), 1e-300));
+    return { c, nb, mid, half, err, R };
+  }
+  function solve(A, B, n) {
+    const a = A.map(r => Array.from(r)), b = Array.from(B);
+    for (let i = 0; i < n; i++) {
+      let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r;
+      [a[i], a[p]] = [a[p], a[i]]; [b[i], b[p]] = [b[p], b[i]];
+      if (Math.abs(a[i][i]) < 1e-300) return new Array(n).fill(0);
+      for (let r = i + 1; r < n; r++) { const f = a[r][i] / a[i][i]; for (let c = i; c < n; c++) a[r][c] -= f * a[i][c]; b[r] -= f * b[i]; }
+    }
+    const x = new Array(n).fill(0);
+    for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= a[i][c] * x[c]; x[i] = s / a[i][i]; }
+    return x;
+  }
+  function model(fit, sim, i) {
+    return fit.c[0] * sim[i] + (fit.nb > 1 ? fit.c[1] : 0) + (fit.nb > 2 ? fit.c[2] * (i - fit.mid) / fit.half : 0);
+  }
+
+  // ---- Fittable parameters ----
+  // kind: 'G' (gauss), 'pct' (0-100), 'conc' (relative, >0)
+  function paramList(species) {
+    const L = [], multi = species.filter(s => !s.off).length > 1;
+    species.forEach((sp, j) => {
+      if (sp.off) return;
+      const P = (key, kind, min, max, obj, label, order) => L.push({ j, obj, key, kind, min, max, label, order });
+      sp.sets.forEach((c, k) => { if (c.v) P('a', 'G', 0, 500, c, `a${k + 1}`, 0); });
+      if (sp.aN > 0 && sp.vN) P('aN', 'G', 0, 100, sp, 'aN', 1);
+      if (sp.vlw) { P('lw', 'G', 0.01, 50, sp, 'width', 2); if (sp.aN > 0 && sp.perLine) { P('lwLo', 'G', 0.01, 50, sp, 'width low', 2); P('lwHi', 'G', 0.01, 50, sp, 'width high', 2); } }
+      if (sp.vconc && multi) P('conc', 'conc', 1e-4, 1e9, sp, 'conc.', 3);
+      if (sp.vg) P('g', 'G', -1e4, 1e4, sp, 'g', 4);
+      if (sp.vlor) P('lor', 'pct', 0, 100, sp, 'Lorentz', 5);
+    });
+    L.sort((a, b) => a.j - b.j || a.order - b.order);
+    return L;
+  }
+  const clamp = (p, v) => Math.min(Math.max(v, p.min), p.max);
+
+  function makeEval(ctx, ex, species, exp, i0, i1, base) {
+    let n = 0;
+    const f = () => { n++; const s = simulate(ctx, ex, species, false).total; return scaleFit(exp, s, i0, i1, base); };
+    f.count = () => n;
+    return f;
+  }
+
+  // LMB1 (Fig. 1 of the paper) — generator; yields after each evaluation
+  function* lmb1(ctx, ex, species, exp, i0, i1, base) {
+    const ev = makeEval(ctx, ex, species, exp, i0, i1, base);
+    const ps = paramList(species);
+    let best = ev();
+    yield { best, n: ev.count(), stage: 'start' };
+    if (!ps.length) return best;
+    const res = ctx.h / 4;
+    let cur = null;
+    try {
+    let stepG = Math.max(1, 20 * ctx.h), fac = 1;
+    while (stepG >= res) {
+      let improvedLoop = true, guard = 0;
+      while (improvedLoop && guard++ < 200) {
+        improvedLoop = false;
+        for (const p of ps) {
+          const v0 = p.obj[p.key];
+          const d = p.kind === 'G' ? stepG : p.kind === 'pct' ? Math.max(20 * fac, 0.5) : null;
+          const tries = p.kind === 'conc' ? [v0 * (1 + 0.3 * fac), v0 / (1 + 0.3 * fac)] : [v0 + d, v0 - d];
+          let bestV = v0; cur = { p, get v() { return bestV; } };
+          for (const t of tries) {
+            const tv = clamp(p, t);
+            if (tv === v0) continue;
+            p.obj[p.key] = tv;
+            const r = ev();
+            if (r.err < best.err * (1 - 1e-12)) { best = r; bestV = tv; improvedLoop = true; }
+            yield { best, n: ev.count(), stage: `step ${stepG.toFixed(3)} G` };
+          }
+          p.obj[p.key] = bestV; cur = null;
+        }
+      }
+      stepG /= 2; fac /= 2;
+    }
+    } finally { if (cur) cur.p.obj[cur.p.key] = cur.v; }
+    return best;
+  }
+
+  // Gaussian deviate (Box-Muller)
+  function gauss() { let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); }
+
+  // Simplex (Nelder-Mead) with initial vertices N(p, 0.05 p) and restarts — generator
+  function* simplex(ctx, ex, species, exp, i0, i1, base, opt) {
+    const ev = makeEval(ctx, ex, species, exp, i0, i1, base);
+    const ps = paramList(species), D = ps.length;
+    let best = ev(), bestX = ps.map(p => p.obj[p.key]);
+    yield { best, n: ev.count(), stage: 'start' };
+    if (!D) return best;
+    const ftol = opt.ftol || 1e-5, maxIt = opt.maxIt || 3000, restarts = opt.restarts || 3;
+    const f = (x) => { ps.forEach((p, i) => p.obj[p.key] = clamp(p, x[i])); return ev(); };
+    try {
+    const minSpread = p => p.kind === 'G' ? Math.max(4 * ctx.h, 0.05) : p.kind === 'pct' ? 5 : 0.05 * Math.abs(p.obj[p.key] || 1);
+    for (let rs = 0; rs < restarts; rs++) {
+      const x0 = bestX.slice();
+      const pts = [x0], vals = [];
+      for (let i = 0; i < D; i++) {
+        const x = x0.slice();
+        for (let k = 0; k < D; k++) {
+          const s = Math.max(0.05 * Math.abs(x0[k]), minSpread(ps[k]));
+          x[k] = x0[k] + s * (k === i ? (Math.abs(gauss()) + 0.5) * Math.sign(gauss() || 1) : 0.3 * gauss());
+        }
+        pts.push(x);
+      }
+      for (const x of pts) { vals.push(f(x).err); yield { best, n: ev.count(), stage: `simplex ${rs + 1}/${restarts}` }; }
+      for (let it = 0; it < maxIt; it++) {
+        const idx = vals.map((v, i) => i).sort((a, b) => vals[a] - vals[b]);
+        const lo = idx[0], hi = idx[D], nh = idx[D - 1];
+        const ftolNow = 2 * Math.abs(vals[hi] - vals[lo]) / (Math.abs(vals[hi]) + Math.abs(vals[lo]) + 1e-300);
+        if (ftolNow < ftol) break;
+        const cen = new Array(D).fill(0);
+        for (let i = 0; i <= D; i++) if (i !== hi) for (let k = 0; k < D; k++) cen[k] += pts[i][k] / D;
+        const tryP = (fac) => { const x = cen.map((c, k) => c + fac * (pts[hi][k] - c)); return { x, v: f(x).err }; };
+        let r = tryP(-1);
+        if (r.v < vals[lo]) { const e = tryP(-2); if (e.v < r.v) r = e; pts[hi] = r.x; vals[hi] = r.v; }
+        else if (r.v < vals[nh]) { pts[hi] = r.x; vals[hi] = r.v; }
+        else {
+          const c = r.v < vals[hi] ? tryP(-0.5) : tryP(0.5);
+          if (c.v < Math.min(vals[hi], r.v)) { pts[hi] = c.x; vals[hi] = c.v; }
+          else {
+            for (let i = 0; i <= D; i++) if (i !== lo) { pts[i] = pts[i].map((v, k) => pts[lo][k] + 0.5 * (v - pts[lo][k])); vals[i] = f(pts[i]).err; }
+          }
+        }
+        const li = vals.indexOf(Math.min(...vals));
+        if (vals[li] < best.err * (1 - 1e-12)) { best = f(pts[li]); bestX = pts[li].map((v, k) => clamp(ps[k], v)); }
+        yield { best, n: ev.count(), stage: `simplex ${rs + 1}/${restarts}` };
+      }
+    }
+    } finally { ps.forEach((p, i) => p.obj[p.key] = clamp(p, bestX[i])); }
+    return ev();
+  }
+
+  // ---- File format readers ----
+  function parseAscii(text) {
+    const xs = [], ys = [];
+    for (let line of text.split(/\r\n|\r|\n/)) {
+      line = line.trim();
+      if (!line || /^[#;%!*]/.test(line)) continue;
+      let tok;
+      if (line.includes(';')) tok = line.split(/\s*;\s*/).map(t => t.replace(',', '.'));
+      else if (/\s/.test(line)) tok = line.split(/\s+/).map(t => t.replace(',', '.'));
+      else tok = line.split(',');
+      const nums = tok.map(Number).filter(v => Number.isFinite(v));
+      if (nums.length !== tok.filter(t => t !== '').length || !nums.length) continue;
+      if (nums.length >= 2) { xs.push(nums[0]); ys.push(nums[1]); } else { xs.push(NaN); ys.push(nums[0]); }
+    }
+    if (ys.length < 16) throw new Error('Text file: too few numeric points.');
+    const hasX = xs.every(Number.isFinite);
+    return hasX ? { x: xs, y: ys } : { y: ys };
+  }
+
+  function parseNIEHS(buf) {
+    const dv = new DataView(buf);
+    const range = dv.getFloat32(4, true), center = dv.getFloat32(8, true), n = Math.round(dv.getFloat32(12, true));
+    if (!(n > 8) || 84 + 4 * n > buf.byteLength) throw new Error('Unreadable NIEHS file.');
+    const y = []; for (let i = 0; i < n; i++) y.push(dv.getFloat32(84 + 4 * i, true));
+    const meta = { center, range };
+    const tail = new TextDecoder('latin1').decode(new Uint8Array(buf, 84 + 4 * n)).split(/\s+/).filter(Boolean);
+    const k = tail.findIndex(t => /mw$/i.test(t)), fq = k >= 0 ? +tail[k + 1] : NaN;
+    if (fq > 1 && fq < 100) meta.freq = fq;
+    return { y, meta };
+  }
+
+  function num(s) { const m = /([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s*([a-zA-Zµ]*)/.exec(s || ''); return m ? { v: +m[1], u: m[2] } : null; }
+
+  function parseDSC(txt) {
+    const d = {};
+    for (const l of txt.split(/\r\n|\r|\n/)) { const m = /^\s*([A-Za-z][\w]*)\s+(.*)$/.exec(l); if (m && !(m[1] in d)) d[m[1]] = m[2].trim().replace(/^'|'$/g, ''); }
+    return d;
+  }
+  function parseBES3T(dscTxt, buf) {
+    const d = parseDSC(dscTxt);
+    const n = +d.XPTS, big = (d.BSEQ || 'BIG').toUpperCase() !== 'LIT', fmt = (d.IRFMT || 'D').trim()[0].toUpperCase();
+    const cplx = /CPLX/i.test(d.IKKF || ''), dv = new DataView(buf);
+    const sz = { D: 8, F: 4, I: 4, S: 2, C: 1 }[fmt] || 8;
+    const rd = (o) => fmt === 'D' ? dv.getFloat64(o, !big) : fmt === 'F' ? dv.getFloat32(o, !big) : fmt === 'I' ? dv.getInt32(o, !big) : fmt === 'S' ? dv.getInt16(o, !big) : dv.getInt8(o);
+    if (!(n > 8) || n * sz * (cplx ? 2 : 1) > buf.byteLength) throw new Error('DTA/DSC: inconsistent number of points.');
+    const y = []; for (let i = 0; i < n; i++) y.push(rd(i * sz * (cplx ? 2 : 1)));
+    let mul = /mT/i.test(d.XUNI || '') ? 10 : /^T$/i.test((d.XUNI || '').trim()) ? 1e4 : 1;
+    const xmin = +d.XMIN * mul, xwid = +d.XWID * mul;
+    const meta = { center: xmin + xwid / 2, range: xwid };
+    if (d.MWFQ) meta.freq = +d.MWFQ / 1e9;
+    const ma = num(d.ModAmp); if (ma) meta.modAmp = ma.v * (/mT/i.test(ma.u) ? 10 : 1);
+    const tc = num(d.TimeConst); if (tc) meta.tc = tc.v * (/^ms$/i.test(tc.u) ? 1 : 1000);
+    const sw = num(d.SweepTime); if (sw) meta.sweep = sw.v * (/^ms$/i.test(sw.u) ? 1e-3 : 1);
+    const hm = num(d.Harmonic); if (hm) meta.harm = hm.v;
+    return { y, meta };
+  }
+  function parseESP(parTxt, buf) {
+    const d = parseDSC(parTxt);
+    const dos = /DOS\s+Format/i.test(parTxt);
+    let n = +(d.RES || d.ANZ || d.SSX || 0);
+    const cands = dos ? [['f', true], ['i', false], ['f', false], ['i', true]] : [['i', false], ['f', true], ['f', false], ['i', true]];
+    if (!(n > 8)) n = buf.byteLength / 4;
+    const dv = new DataView(buf);
+    let y = null;
+    for (const [t, le] of cands) {
+      const a = []; let ok = true, mx = 0;
+      for (let i = 0; i < n && 4 * i + 4 <= buf.byteLength; i++) { const v = t === 'f' ? dv.getFloat32(4 * i, le) : dv.getInt32(4 * i, le); if (!Number.isFinite(v)) { ok = false; break; } mx = Math.max(mx, Math.abs(v)); a.push(v); }
+      if (ok && a.length === n && mx > 0 && mx < 1e20 && !(t === 'f' && mx < 1e-30)) { y = a; break; }
+    }
+    if (!y) throw new Error('spc/par: unreadable data.');
+    let center = +d.HCF, range = +d.HSW;
+    if (!(range > 0)) range = +d.GSI;
+    if (!(range > 0) && +d.GST > 0 && center > +d.GST) range = 2 * (center - +d.GST);
+    if (!(center > 0) && +d.GST > 0 && range > 0) center = +d.GST + range / 2;
+    if (!(center > 0 && range > 0)) throw new Error('spc/par: center field or sweep width not found in the .par file.');
+    const meta = { center, range };
+    if (d.MF) meta.freq = +d.MF;
+    if (d.RMA) meta.modAmp = +d.RMA;
+    if (d.RTC) meta.tc = +d.RTC;
+    if (d.RCT) meta.sweep = +d.RCT * n / 1000;
+    if (d.RHA) meta.harm = +d.RHA;
+    return { y, meta };
+  }
+
+  return { simulate, makeCtx, scaleFit, model, lmb1, simplex, paramList, multiplet, sticks, parseAscii, parseNIEHS, parseBES3T, parseESP, gauss };
+})();
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const COLS = ['#2f6fb0', '#d08a1e', '#2a9d6f', '#8e4fb8', '#b5475f', '#4c8f9e', '#7a7a2a', '#c4632b', '#5b6bd6', '#3f8a3f'];
+const NUC = [['1H', .5], ['13C', .5], ['31P', .5], ['15N', .5], ['19F', .5], ['2H', 1], ['14N', 1], ['I = 3/2', 1.5], ['I = 5/2', 2.5], ['I = 7/2', 3.5]];
+const PRESETS = [
+  ['DMPO/•OH', 14.9, [[14.9, '1H', 1]]],
+  ['DMPO/•OOH', 14.3, [[11.7, '1H', 1], [1.25, '1H', 1]]],
+  ['DMPO/•CH3', 16.3, [[23.3, '1H', 1]]],
+  ['DMPO/CO2•−', 15.6, [[18.7, '1H', 1]]],
+  ['DMPO/•CH(OH)CH3', 15.8, [[22.8, '1H', 1]]],
+  ['DMPO/•SO3−', 14.7, [[16.0, '1H', 1]]],
+  ['DMPO/•H', 16.6, [[22.5, '1H', 2]]],
+  ['DEPMPO/•OH', 14.0, [[13.2, '1H', 1], [47.3, '31P', 1]]],
+  ['PBN/•CH3', 16.4, [[3.4, '1H', 1]]],
+  ['POBN/•CH(OH)CH3', 15.8, [[2.6, '1H', 1]]],
+  ['Nitroxide (TEMPO…)', 17.1, []],
+  ['Radical without nitrogen', 0, [[5, '1H', 1]]],
+];
+const nucI = name => (NUC.find(n => n[0] === name) || NUC[0])[1];
+const mkSp = (p, conc = 50) => ({ name: p[0], conc, lw: 1.0, lor: 60, g: 0, aN: p[1], N15: false, perLine: false, lwLo: 1.0, lwHi: 1.0, off: false,
+  vconc: true, vlw: true, vlor: false, vg: true, vN: p[1] > 0, sets: p[2].map(s => ({ a: s[0], nuc: s[1], I: nucI(s[1]), n: s[2], v: true })) });
+
+let st = null, exp = null, ctx = null, last = null, view = null, fitting = null, snap = null;
+const pf = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : NaN; };
+const fmt = (v, d = 3) => Number.isFinite(v) ? (+v).toFixed(d) : '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- Synthetic example (deterministic noise) ----------
+function demo() {
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const g = () => { let u = rnd() || 1e-9, v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const ex = { n: 2048, center: 3480, range: 80, freq: 9.77, harm: 1, modAmp: 0.5, tc: 20, sweep: 60 };
+  const a = mkSp(PRESETS[0], 62), b = mkSp(PRESETS[1], 38);
+  Object.assign(a, { lw: 1.05, lor: 70, g: 0.4 }); Object.assign(b, { lw: 1.2, lor: 60, g: 0.6 });
+  const c = SIM.makeCtx(ex), y = SIM.simulate(c, ex, [a, b]).total, m = Math.max(...y);
+  const ys = Array.from(y, v => v / m * 1000 + 40 * g());
+  const s1 = mkSp(PRESETS[0]), s2 = mkSp(PRESETS[1]);
+  Object.assign(s1, { aN: 15.3, sets: [{ ...s1.sets[0], a: 14.5 }], lw: 1.4 }); Object.assign(s2, { aN: 14.0, lw: 1.4 });
+  s2.sets[0].a = 11.2; s2.sets[1].a = 1.0;
+  return { name: 'Synthetic example spectrum: DMPO/•OH + DMPO/•OOH + noise', y: ys,
+    st: { ex, fit: { from: ex.center - 40, to: ex.center + 40, base: 'off' }, species: [s1, s2], comp: false, res: true } };
+}
+
+// ---------- Persistence ----------
+function save() { try { localStorage.setItem('simrpe.v1', JSON.stringify({ st, exp })); } catch (e) {} }
+function restore() { try { const o = JSON.parse(localStorage.getItem('simrpe.v1')); if (o && o.st && o.st.species) { st = o.st; exp = o.exp; return true; } } catch (e) {} return false; }
+
+// ---------- Acquisition / fields ----------
+const EXF = [['iC', 'center'], ['iW', 'range'], ['iP', 'n'], ['iF', 'freq'], ['iM', 'modAmp'], ['iT', 'tc'], ['iS', 'sweep']];
+function fillEx() {
+  for (const [id, k] of EXF) $(id).value = Number.isFinite(st.ex[k]) ? +(+st.ex[k]).toPrecision(8) : '';
+  $('iH').value = st.ex.harm; $('iP').disabled = !!exp;
+  $('iA').value = fmt(st.fit.from, 2); $('iB').value = fmt(st.fit.to, 2); $('iL').value = st.fit.base;
+  $('shComp').checked = st.comp; $('shRes').checked = st.res;
+  $('specName').textContent = exp ? exp.name : 'Simulation only (no experimental spectrum)';
+}
+for (const [id, k] of EXF) $(id).addEventListener('input', () => {
+  const v = pf($(id).value); if (!(Number.isFinite(v))) return;
+  if (k === 'n') { if (exp || v < 64 || v > 65536) return; st.ex.n = Math.round(v); }
+  else if ((k === 'range' && v <= 0)) return; else st.ex[k] = v;
+  if (exp && (k === 'center' || k === 'range')) clampFit();
+  ctx = null; update();
+});
+$('iH').onchange = () => { st.ex.harm = +$('iH').value; ctx = null; update(); };
+$('iA').oninput = () => { const v = pf($('iA').value); if (Number.isFinite(v)) { st.fit.from = v; update(); } };
+$('iB').oninput = () => { const v = pf($('iB').value); if (Number.isFinite(v)) { st.fit.to = v; update(); } };
+$('iL').onchange = () => { st.fit.base = $('iL').value; update(); };
+$('shComp').onchange = () => { st.comp = $('shComp').checked; update(); };
+$('shRes').onchange = () => { st.res = $('shRes').checked; draw(); save(); };
+function clampFit() { const lo = st.ex.center - st.ex.range / 2, hi = lo + st.ex.range; st.fit.from = Math.max(lo, Math.min(st.fit.from, hi)); st.fit.to = Math.max(lo, Math.min(st.fit.to, hi)); if (st.fit.to <= st.fit.from) { st.fit.from = lo; st.fit.to = hi; } }
+$('bAll').onclick = () => { st.fit.from = st.ex.center - st.ex.range / 2; st.fit.to = st.fit.from + st.ex.range; fillEx(); update(); };
+$('bZone').onclick = () => { if (!view) return; st.fit.from = view[0]; st.fit.to = view[1]; fillEx(); update(); };
+
+// ---------- Species ----------
+function renderSpecies() {
+  const tot = st.species.filter(s => !s.off).reduce((a, s) => a + Math.max(s.conc, 0), 0) || 1;
+  const box = $('species');
+  if (!st.species.length) { box.innerHTML = '<div class="empty">No species. Pick an adduct from the list above, then “Add”.</div>'; return; }
+  box.innerHTML = st.species.map((s, j) => {
+    const f = (key, lab, unit, vkey, extra = '') => `<label for="p${j}${key}">${lab}${unit ? ` <span style="color:var(--mut)">(${unit})</span>` : ''}</label><input class="n" id="p${j}${key}" data-j="${j}" data-k="${key}" inputmode="decimal" value="${fmt(s[key], key === 'conc' ? 2 : 3)}"${extra}>` +
+      (vkey ? `<input type="checkbox" class="v" title="Fit" aria-label="Fit ${lab}" data-j="${j}" data-v="${vkey}"${s[vkey] ? ' checked' : ''}>` : '<span></span>');
+    const gval = st.ex.freq > 0 ? (714.4773 * st.ex.freq / (st.ex.center + s.g)).toFixed(5) : null;
+    return `<div class="sp${s.off ? ' off' : ''}" style="--c:${COLS[j % COLS.length]}">
+      <div class="hd"><input type="checkbox" class="v" data-j="${j}" data-act="1" aria-label="Species active"${s.off ? '' : ' checked'}><input type="text" data-j="${j}" data-name="1" value="${esc(s.name)}" aria-label="Name"><span class="pc num" id="pc${j}">${s.off ? 'inactive' : (100 * Math.max(s.conc, 0) / tot).toFixed(1) + ' %'}</span></div>
+      <div class="pg">
+        ${f('conc', 'Relative concentration', '', 'vconc')}
+        ${f('lw', s.aN > 0 && s.perLine ? 'Central line width' : 'Linewidth', 'G', 'vlw')}
+        ${f('lor', 'Lorentzian fraction', '%', 'vlor')}
+        ${f('g', 'g shift', 'G', 'vg')}
+        ${gval ? `<div class="hint" id="gv${j}">g = ${gval}</div>` : ''}
+        <div class="sep"><span>Trap nitrogen</span><span><label><input type="checkbox" data-j="${j}" data-n15="1"${s.N15 ? ' checked' : ''}> ¹⁵N</label> &nbsp; <label><input type="checkbox" data-j="${j}" data-pl="1"${s.perLine ? ' checked' : ''}> width per line</label></span></div>
+        ${f('aN', 'a<sub>N</sub> (0 = no nitrogen)', 'G', 'vN')}
+        ${s.aN > 0 && s.perLine ? f('lwLo', 'Low-field line width', 'G', null) + f('lwHi', 'High-field line width', 'G', null) : ''}
+      </div>
+      <div class="cp" style="margin-top:6px">
+        <span style="font-size:12px;color:var(--mut);grid-column:1/-1;border-top:1px solid var(--line);padding-top:6px">Other couplings: a (G) · nucleus · number</span>
+        ${s.sets.map((c, k) => `<input class="n" data-j="${j}" data-c="${k}" data-ck="a" inputmode="decimal" value="${fmt(c.a)}" aria-label="Coupling ${k + 1}">
+          <select data-j="${j}" data-c="${k}" data-ck="nuc" aria-label="Nucleus">${NUC.map(n => `<option${n[0] === c.nuc ? ' selected' : ''}>${n[0]}</option>`).join('')}</select>
+          <input class="n" data-j="${j}" data-c="${k}" data-ck="n" inputmode="numeric" value="${c.n}" aria-label="Number of nuclei">
+          <input type="checkbox" class="v" title="Fit" aria-label="Fit coupling" data-j="${j}" data-c="${k}" data-ck="v"${c.v ? ' checked' : ''}>
+          <button class="x" data-j="${j}" data-del="${k}" aria-label="Delete coupling">×</button>`).join('')}
+      </div>
+      <div class="ft"><button data-j="${j}" data-act2="addc">+ coupling</button><button data-j="${j}" data-act2="dup">Duplicate</button><button data-j="${j}" data-act2="rm">Delete</button></div>
+    </div>`;
+  }).join('');
+}
+function updateBadges() {
+  const tot = st.species.filter(s => !s.off).reduce((a, s) => a + Math.max(s.conc, 0), 0) || 1;
+  st.species.forEach((s, j) => { const e = $('pc' + j); if (e) e.textContent = s.off ? 'inactive' : (100 * Math.max(s.conc, 0) / tot).toFixed(1) + ' %';
+    const g = $('gv' + j); if (g && st.ex.freq > 0) g.textContent = 'g = ' + (714.4773 * st.ex.freq / (st.ex.center + s.g)).toFixed(5); });
+}
+$('species').addEventListener('input', e => {
+  const t = e.target, j = +t.dataset.j, s = st.species[j]; if (!s || fitting) return;
+  if (t.dataset.name) { s.name = t.value; save(); return; }
+  if (t.dataset.k) { const v = pf(t.value); if (!Number.isFinite(v)) return; const k = t.dataset.k;
+    if ((k === 'lw' || k === 'lwLo' || k === 'lwHi') && v <= 0) return; s[k] = k === 'lor' ? Math.min(Math.max(v, 0), 100) : v;
+    if (k === 'aN' && (v > 0) !== (s.aN > 0)) { renderSpecies(); } update(); return; }
+  if (t.dataset.ck === 'a' || t.dataset.ck === 'n') { const v = pf(t.value); if (!Number.isFinite(v)) return; const c = s.sets[+t.dataset.c];
+    if (t.dataset.ck === 'n') { if (v < 0 || v > 30) return; c.n = Math.round(v); } else c.a = v; update(); }
+});
+$('species').addEventListener('change', e => {
+  const t = e.target, j = +t.dataset.j, s = st.species[j]; if (!s || fitting) return;
+  if (t.dataset.v) { s[t.dataset.v] = t.checked; save(); }
+  else if (t.dataset.act) { s.off = !t.checked; renderSpecies(); update(); }
+  else if (t.dataset.n15) { s.N15 = t.checked; update(); }
+  else if (t.dataset.pl) { s.perLine = t.checked; if (t.checked) { s.lwLo = s.lw; s.lwHi = s.lw; } renderSpecies(); update(); }
+  else if (t.dataset.ck === 'nuc') { const c = s.sets[+t.dataset.c]; c.nuc = t.value; c.I = nucI(t.value); update(); }
+  else if (t.dataset.ck === 'v') { s.sets[+t.dataset.c].v = t.checked; save(); }
+});
+$('species').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t || fitting) return; const j = +t.dataset.j, s = st.species[j];
+  if (t.dataset.del != null) s.sets.splice(+t.dataset.del, 1);
+  else if (t.dataset.act2 === 'addc') { if (s.sets.length >= 16) return; s.sets.push({ a: 1, nuc: '1H', I: .5, n: 1, v: true }); }
+  else if (t.dataset.act2 === 'dup') { if (st.species.length >= 10) return; const c = JSON.parse(JSON.stringify(s)); c.name += ' (2)'; st.species.splice(j + 1, 0, c); }
+  else if (t.dataset.act2 === 'rm') st.species.splice(j, 1);
+  else return;
+  renderSpecies(); update();
+});
+$('preset').innerHTML = PRESETS.map((p, i) => `<option value="${i}">${esc(p[0])}</option>`).join('');
+$('bAdd').onclick = () => { if (fitting || st.species.length >= 10) return; st.species.push(mkSp(PRESETS[+$('preset').value])); renderSpecies(); update(); };
+
+// ---------- Computation ----------
+function idxRange() {
+  const lo = st.ex.center - st.ex.range / 2, h = st.ex.range / (st.ex.n - 1);
+  let a = Math.round((Math.min(st.fit.from, st.fit.to) - lo) / h), b = Math.round((Math.max(st.fit.from, st.fit.to) - lo) / h);
+  a = Math.max(0, Math.min(a, st.ex.n - 1)); b = Math.max(0, Math.min(b, st.ex.n - 1)); if (b - a < 8) { a = 0; b = st.ex.n - 1; }
+  return [a, b];
+}
+function compute() {
+  if (!ctx) ctx = SIM.makeCtx(st.ex);
+  const r = SIM.simulate(ctx, st.ex, st.species, st.comp && !fitting);
+  let fit = null; const [a, b] = idxRange();
+  if (exp) fit = SIM.scaleFit(exp.y, r.total, a, b, st.fit.base);
+  else { const m = Math.max(...r.total.map(Math.abs)) || 1; fit = { c: [1 / m], nb: 1, mid: 0, half: 1, err: NaN, R: NaN }; }
+  last = { ...r, fit, a, b };
+}
+function stats(n) {
+  $('sR').textContent = exp ? fmt(last.fit.R, 5) : '—';
+  $('sE').textContent = exp ? last.fit.err.toExponential(3) : '—';
+  if (n != null) $('sN').textContent = n;
+}
+let raf = 0;
+function update() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; compute(); stats(); updateBadges(); draw(); save(); }); }
+
+// ---------- Plot ----------
+const cv = $('cv'), fig = $('fig'), probe = document.createElement('i'); probe.hidden = true; document.body.appendChild(probe);
+let drag = null, hoverX = null;
+function draw() {
+  const W = fig.clientWidth, H = fig.clientHeight, dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (!last) return;
+  const C = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  const ink = C('--ink'), pen = C('--pen'), mut = C('--mut'), grid = C('--grid'), line = C('--line'), resC = C('--res');
+  const N = st.ex.n, lo = st.ex.center - st.ex.range / 2, h = st.ex.range / (N - 1);
+  const v0 = view ? view[0] : lo, v1 = view ? view[1] : lo + st.ex.range;
+  const L = 46, R = 12, T = 12, B = 30, showRes = st.res && exp;
+  const mainH = (H - T - B) * (showRes ? 0.74 : 1), resTop = T + mainH + 8, resH = H - B - resTop;
+  const X = b => L + (b - v0) / (v1 - v0) * (W - L - R);
+  const i0 = Math.max(0, Math.floor((v0 - lo) / h)), i1 = Math.min(N - 1, Math.ceil((v1 - lo) / h));
+  const sim = i => SIM.model(last.fit, last.total, i);
+  let mn = Infinity, mx = -Infinity;
+  for (let i = i0; i <= i1; i++) { const s = sim(i); if (s < mn) mn = s; if (s > mx) mx = s; if (exp) { const e = exp.y[i]; if (e < mn) mn = e; if (e > mx) mx = e; } }
+  if (!(mx > mn)) { mx = 1; mn = -1; } const pad = (mx - mn) * 0.06; mn -= pad; mx += pad;
+  const Y = v => T + (mx - v) / (mx - mn) * mainH;
+  // grid + axis
+  const span = v1 - v0, raw = span / Math.max(3, Math.floor((W - L) / 90)), p10 = 10 ** Math.floor(Math.log10(raw));
+  const stp = [1, 2, 5, 10].map(k => k * p10).find(s => s >= raw);
+  g.font = '12px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.fillStyle = mut; g.lineWidth = 1;
+  for (let b = Math.ceil(v0 / stp) * stp; b <= v1; b += stp) { const x = Math.round(X(b)) + .5; g.strokeStyle = grid; g.beginPath(); g.moveTo(x, T); g.lineTo(x, H - B); g.stroke(); if (x > L + 20 && x < W - R - 22) g.fillText(stp < 1 ? b.toFixed(1) : b.toFixed(0), x, H - B + 16); }
+  g.textAlign = 'right'; g.fillText('G', L - 8, H - B + 16);
+  g.strokeStyle = line; g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(W - R, Y(0)); g.stroke();
+  // area outside the fit range
+  if (exp) { const fa = lo + last.a * h, fb = lo + last.b * h; g.fillStyle = C('--soft');
+    if (fa > v0) g.fillRect(L, T, Math.max(0, X(fa) - L), H - B - T); if (fb < v1) g.fillRect(X(fb), T, W - R - X(fb), H - B - T); }
+  const path = (f, col, w, top, yf) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); const step = Math.max(1, Math.floor((i1 - i0) / (2 * W)));
+    for (let i = i0; i <= i1; i += step) { const x = X(lo + i * h), y = yf(f(i)); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); };
+  if (exp) path(i => exp.y[i], ink, 1.1, 0, Y);
+  if (st.comp && last.comps.length) last.comps.forEach((c, j) => { if (!c) return; g.setLineDash([5, 4]); path(i => last.fit.c[0] * c[i], COLS[j % COLS.length], 1.2, 0, Y); g.setLineDash([]); });
+  path(sim, pen, 1.6, 0, Y);
+  if (showRes) {
+    let rm = 1e-30; for (let i = i0; i <= i1; i++) rm = Math.max(rm, Math.abs(exp.y[i] - sim(i)));
+    const sc = Math.max(rm, (mx - mn) * 0.08); const YR = v => resTop + resH / 2 - v / sc * resH / 2;
+    g.strokeStyle = line; g.beginPath(); g.moveTo(L, resTop + resH / 2 + .5); g.lineTo(W - R, resTop + resH / 2 + .5); g.stroke();
+    path(i => exp.y[i] - sim(i), resC, 1, 0, YR);
+    g.fillStyle = mut; g.textAlign = 'left'; g.font = '11px "IBM Plex Sans", sans-serif'; g.fillText('residual', L + 4, resTop + 10);
+  }
+  if (drag && drag.x1 != null) { g.globalAlpha = .13; g.fillStyle = pen; g.fillRect(Math.min(drag.x0, drag.x1), T, Math.abs(drag.x1 - drag.x0), H - B - T); g.globalAlpha = 1; }
+  if (hoverX != null) { g.strokeStyle = mut; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(hoverX + .5, T); g.lineTo(hoverX + .5, H - B); g.stroke(); g.setLineDash([]); }
+  draw.map = { L, R, W, v0, v1 };
+}
+const toB = x => { const m = draw.map; return m.v0 + (x - m.L) / (m.W - m.L - m.R) * (m.v1 - m.v0); };
+cv.addEventListener('pointerdown', e => { if (e.button) return; drag = { x0: e.offsetX, x1: null }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  hoverX = e.offsetX; if (drag) drag.x1 = e.offsetX;
+  const b = toB(e.offsetX); $('rd').textContent = `B = ${b.toFixed(2)} G` + (st.ex.freq > 0 ? `  ·  g = ${(714.4773 * st.ex.freq / b).toFixed(5)}` : '');
+  draw();
+});
+cv.addEventListener('pointerup', () => { if (drag && drag.x1 != null && Math.abs(drag.x1 - drag.x0) > 6) { const a = toB(drag.x0), b = toB(drag.x1); view = [Math.min(a, b), Math.max(a, b)]; } drag = null; draw(); });
+cv.addEventListener('pointerleave', () => { hoverX = null; $('rd').textContent = ''; draw(); });
+cv.addEventListener('dblclick', () => { view = null; draw(); });
+$('bZoom').onclick = () => { view = null; draw(); };
+const ro = new ResizeObserver(() => draw()); ro.observe(fig);
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+// ---------- Fitting ----------
+function setBusy(b) { ['bLMB', 'bSPX', 'bOpen', 'bDemo', 'bAdd', 'bLoadP'].forEach(id => $(id).disabled = b); $('bStop').disabled = !b; document.querySelectorAll('#species input,#species select,#species button').forEach(e => e.disabled = b); }
+function startFit(kind) {
+  if (!exp) { $('status').textContent = 'Open an experimental spectrum first.'; return; }
+  if (!SIM.paramList(st.species).length) { $('status').textContent = 'No parameter ticked “fit”.'; return; }
+  snap = JSON.stringify(st.species); ctx = SIM.makeCtx(st.ex);
+  const [a, b] = idxRange();
+  const gen = kind === 'lmb' ? SIM.lmb1(ctx, st.ex, st.species, exp.y, a, b, st.fit.base)
+    : SIM.simplex(ctx, st.ex, st.species, exp.y, a, b, st.fit.base, { restarts: Math.max(1, Math.round(pf($('iRs').value)) || 3), ftol: pf($('iTol').value) || 1e-6, maxIt: Math.round(pf($('iIt').value)) || 4000 });
+  fitting = { gen, stop: false, t0: performance.now(), kind, lastDraw: 0 }; setBusy(true);
+  const tick = () => {
+    const t = performance.now(); let r;
+    while (performance.now() - t < 28) { r = gen.next(); if (r.done) break; }
+    const info = r.done ? null : r.value;
+    if (info) { $('sN').textContent = info.n; $('sR').textContent = fmt(info.best.R, 5); $('sE').textContent = info.best.err.toExponential(3);
+      $('status').textContent = (kind === 'lmb' ? 'LMB1 — ' : 'Simplex — ') + info.stage; }
+    if (r.done || fitting.stop) {
+      if (!r.done) gen.return();
+      const secs = ((performance.now() - fitting.t0) / 1000).toFixed(1);
+      fitting = null; setBusy(false); renderSpecies(); compute(); stats(); draw(); save(); $('bUndo').disabled = false;
+      $('status').textContent = `${r.done ? 'Fit finished' : 'Fit stopped'} in ${secs} s.`;
+      return;
+    }
+    if (t - fitting.lastDraw > 250) { fitting.lastDraw = t; compute(); draw(); }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+$('bLMB').onclick = () => startFit('lmb');
+$('bSPX').onclick = () => startFit('spx');
+$('bStop').onclick = () => { if (fitting) fitting.stop = true; };
+$('bUndo').onclick = () => { if (!snap || fitting) return; st.species = JSON.parse(snap); snap = null; $('bUndo').disabled = true; renderSpecies(); update(); $('status').textContent = 'Parameters from before the fit restored.'; };
+
+// ---------- Import ----------
+function setExp(name, y, x, meta) {
+  if (x) { if (x[0] > x[x.length - 1]) { x = x.slice().reverse(); y = y.slice().reverse(); }
+    const n = x.length, x0 = x[0], x1 = x[n - 1], h = (x1 - x0) / (n - 1);
+    let uneven = false; for (let i = 1; i < n; i++) if (Math.abs(x[i] - x[i - 1] - h) > 0.05 * Math.abs(h)) { uneven = true; break; }
+    if (uneven) { const yy = []; let k = 0; for (let i = 0; i < n; i++) { const b = x0 + i * h; while (k < n - 2 && x[k + 1] < b) k++; const f = (b - x[k]) / (x[k + 1] - x[k] || 1); yy.push(y[k] + f * (y[k + 1] - y[k])); } y = yy; }
+    meta = { ...meta, center: (x0 + x1) / 2, range: x1 - x0 };
+  }
+  if (y.length < 16) throw new Error('Too few points.');
+  exp = { name, y: Array.from(y) };
+  st.ex.n = y.length;
+  for (const k of ['center', 'range', 'freq', 'modAmp', 'tc', 'sweep', 'harm']) if (meta && Number.isFinite(meta[k]) && meta[k] >= 0) st.ex[k] = meta[k];
+  if (meta && !Number.isFinite(meta.tc)) { /* keep current value */ }
+  st.fit.from = st.ex.center - st.ex.range / 2; st.fit.to = st.fit.from + st.ex.range;
+  view = null; ctx = null; snap = null; $('bUndo').disabled = true;
+  fillEx(); renderSpecies(); update(); msg(`${name} opened: ${y.length} points.`, false);
+}
+let pending = null; // half of a DSC/DTA or spc/par pair chosen on its own
+const PAIR = { '.dsc': '.dta', '.dta': '.dsc', '.spc': '.par', '.par': '.spc' };
+function msg(t, bad) { $('status').textContent = t; const n = $('note'); n.textContent = bad ? t : ''; n.style.color = bad ? 'var(--pen)' : ''; }
+async function openFiles(files) {
+  const ext = f => (/\.[^.]*$/.exec(f.name) || [''])[0].toLowerCase(), stem = f => f.name.replace(/\.[^.]*$/, '').toLowerCase();
+  if (pending && files.length === 1 && PAIR[ext(pending)] === ext(files[0])) files = [pending, files[0]].map(f => f === pending && stem(f) !== stem(files[0]) ? new File([f], stem(files[0]) + ext(f)) : f);
+  pending = null;
+  if (files.length === 1 && PAIR[ext(files[0])]) {
+    const f = files[0], b = await f.slice(0, 4).text().catch(() => '');
+    if (!(ext(f) === '.spc' && b === 'ESRS')) { pending = f; msg(`${f.name} received: now choose the matching ${PAIR[ext(f)].toUpperCase()} file (or select both together with Ctrl).`, true); return; }
+  }
+  const by = {}; for (const f of files) { const m = /^(.*?)(\.[^.]*)?$/.exec(f.name); (by[m[1].toLowerCase()] ||= {})[(m[2] || '').toLowerCase()] = f; }
+  try {
+    for (const [base, g] of Object.entries(by)) {
+      const name = Object.values(g)[0].name.replace(/\.[^.]*$/, '');
+      if (g['.dta'] || g['.dsc']) { if (!(g['.dta'] && g['.dsc'])) throw new Error('Select the .DTA and .DSC files together.'); const r = SIM.parseBES3T(await g['.dsc'].text(), await g['.dta'].arrayBuffer()); setExp(name, r.y, null, r.meta); return; }
+      if (g['.spc'] && g['.par']) { const r = SIM.parseESP(await g['.par'].text(), await g['.spc'].arrayBuffer()); setExp(name, r.y, null, r.meta); return; }
+      const f = Object.values(g).find(f => !/\.(par|dsc)$/i.test(f.name)); if (!f) continue;
+      const buf = await f.arrayBuffer(), head = new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(4, buf.byteLength)));
+      if (head === 'ESRS') { const r = SIM.parseNIEHS(buf); setExp(name, r.y, null, r.meta); return; }
+      if (/\.spc$/i.test(f.name)) throw new Error('Select the .spc and .par files together.');
+      const r = SIM.parseAscii(new TextDecoder().decode(buf));
+      setExp(name, r.y, r.x, {}); if (!r.x) $('status').textContent = 'Single-column file: enter the center field and sweep width.'; return;
+    }
+    throw new Error('No readable file.');
+  } catch (e) { msg('Cannot import: ' + e.message, true); }
+}
+$('bOpen').onclick = () => $('fSpec').click();
+$('fSpec').onchange = () => { if ($('fSpec').files.length) openFiles([...$('fSpec').files]); $('fSpec').value = ''; };
+let dc = 0;
+addEventListener('dragenter', e => { if (fitting) return; e.preventDefault(); dc++; $('drop').style.display = 'grid'; });
+addEventListener('dragleave', () => { if (--dc <= 0) { dc = 0; $('drop').style.display = 'none'; } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dc = 0; $('drop').style.display = 'none'; if (!fitting && e.dataTransfer.files.length) openFiles([...e.dataTransfer.files]); });
+$('bDemo').onclick = () => { const d = demo(); st = d.st; exp = { name: d.name, y: d.y }; view = null; ctx = null; snap = null; $('bUndo').disabled = true; fillEx(); renderSpecies(); update(); $('status').textContent = 'Example loaded: click “Fit (LMB1)”.'; };
+
+// ---------- Export ----------
+// Saves a text file to the browser's download folder; if the browser refuses, shows it in a dialog to copy.
+function offer(name, text) {
+  const show = () => { $('dlgT').textContent = name; $('dlgX').value = text; $('dlg').style.display = 'grid'; };
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); $('status').textContent = name + ' downloaded.'; } catch (e) { show(); }
+}
+$('dlgK').onclick = () => $('dlg').style.display = 'none';
+$('dlgC').onclick = () => { navigator.clipboard?.writeText($('dlgX').value).then(() => $('dlgC').textContent = 'Copied', () => { $('dlgX').select(); }); setTimeout(() => $('dlgC').textContent = 'Copy', 1500); };
+const base = () => !exp ? 'simulation' : /^Synthetic example/.test(exp.name) ? 'example' : exp.name.replace(/[^\p{L}\p{N}\- .]+/gu, '_');
+$('bSaveP').onclick = () => offer(base() + '_sim_parameters.json', JSON.stringify({ app: 'SpintrapFIT', version: 1, ex: st.ex, fit: st.fit, species: st.species }, null, 1));
+$('bLoadP').onclick = () => $('fPar').click();
+$('fPar').onchange = async () => { const f = $('fPar').files[0]; $('fPar').value = ''; if (!f) return;
+  try { const o = JSON.parse(await f.text()); if (!Array.isArray(o.species)) throw 0;
+    st.species = o.species.slice(0, 10); if (o.ex) { const n = st.ex.n; Object.assign(st.ex, o.ex); if (exp) st.ex.n = n; } if (o.fit) st.fit = o.fit;
+    ctx = null; fillEx(); renderSpecies(); update(); $('status').textContent = 'Parameters loaded.'; }
+  catch (e) { $('status').textContent = 'Invalid parameter file.'; } };
+$('bExpS').onclick = () => {
+  compute(); const N = st.ex.n, lo = st.ex.center - st.ex.range / 2, h = st.ex.range / (N - 1);
+  const comps = SIM.simulate(ctx, st.ex, st.species, true).comps;
+  const hd = ['B (Gauss)', exp ? 'Exp' : null, 'Sim', exp ? 'Residual' : null, ...st.species.map((s, j) => s.off ? null : (String(s.name || '').replace(/[\t\r\n]+/g, ' ').trim() || 'Sp' + (j + 1)))].filter(Boolean);
+  const rows = [hd.join('\t')];
+  for (let i = 0; i < N; i++) { const s = SIM.model(last.fit, last.total, i), r = [(lo + i * h).toFixed(4)];
+    if (exp) r.push(exp.y[i].toPrecision(6)); r.push(s.toPrecision(6)); if (exp) r.push((exp.y[i] - s).toPrecision(6));
+    comps.forEach(c => { if (c) r.push((last.fit.c[0] * c[i]).toPrecision(6)); }); rows.push(r.join('\t')); }
+  offer(base() + '_sim.txt', rows.join('\r\n'));
+};
+$('bRep').onclick = () => {
+  compute(); const tot = st.species.filter(s => !s.off).reduce((a, s) => a + Math.max(s.conc, 0), 0) || 1, e = st.ex, L = [];
+  L.push('SpintrapFIT — simulation report', '', `Spectrum              : ${exp ? exp.name : '(none)'}`, `Center field          : ${fmt(e.center)} G`, `Sweep width           : ${fmt(e.range)} G`, `Points                : ${e.n}`,
+    `Frequency             : ${e.freq ? fmt(e.freq, 4) + ' GHz' : '—'}`, `Harmonic              : ${e.harm}`, `Modulation            : ${fmt(e.modAmp)} G`, `Time constant         : ${fmt(e.tc)} ms (sweep ${fmt(e.sweep, 1)} s)`,
+    `Fit range             : ${fmt(st.fit.from, 2)} – ${fmt(st.fit.to, 2)} G, baseline: ${st.fit.base}`);
+  if (exp) L.push(`Correlation R         : ${fmt(last.fit.R, 5)}`, `Sum of residuals²     : ${last.fit.err.toExponential(4)}`);
+  st.species.forEach((s, j) => {
+    L.push('', '-'.repeat(50), `Species ${j + 1}: ${s.name}${s.off ? ' (inactive)' : ''}`, `  Rel. concentration  : ${s.off ? '—' : (100 * s.conc / tot).toFixed(2) + ' %'}`,
+      `  Width (peak-to-peak): ${fmt(s.lw)} G${s.aN > 0 && s.perLine ? `  (low field ${fmt(s.lwLo)}, high field ${fmt(s.lwHi)})` : ''}`, `  Lorentzian fraction : ${fmt(s.lor, 1)} %`,
+      `  g shift             : ${fmt(s.g)} G${e.freq > 0 ? `   g = ${(714.4773 * e.freq / (e.center + s.g)).toFixed(5)}` : ''}`);
+    if (s.aN > 0) L.push(`  aN (${s.N15 ? '15N' : '14N'})           : ${fmt(s.aN)} G`);
+    s.sets.forEach((c, k) => L.push(`  a${k + 1} (${c.nuc} × ${c.n})${' '.repeat(Math.max(1, 12 - c.nuc.length - String(c.n).length))}: ${fmt(c.a)} G`));
+  });
+  offer(base() + '_sim_report.txt', L.join('\r\n'));
+};
+
+// ---------- Start-up ----------
+if (restore()) { fillEx(); renderSpecies(); update(); }
+else { const d = demo(); st = d.st; exp = { name: d.name, y: d.y }; fillEx(); renderSpecies(); update(); $('status').textContent = 'Example loaded: click “Fit (LMB1)”, or open your spectrum.'; }
+}
+</script>
+</body>
+</html>
