@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: >-
+  If you use SpintrapFIT in published work, please cite the software and the
+  paper describing the simulation method it implements (see preferred-citation).
+title: "SpintrapFIT: simulation and fitting of isotropic spin-trap EPR spectra"
+abstract: >-
+  SpintrapFIT simulates and fits isotropic, multi-species EPR spectra of
+  spin adducts. It is an independent reimplementation, as a single local HTML
+  file, of the Fourier-transform simulation and LMB1/Simplex fitting method
+  described by D. R. Duling (1994) for the NIEHS WinSim program.
+type: software
+version: 1.0.0
+date-released: 2026-12-11
+license: MIT
+authors:
+  - family-names: Molton
+    given-names: Florian
+    affiliation: Departement de Chimie Moleculaire UGA-CNRS UMR5250
+keywords:
+  - EPR
+  - ESR
+  - spin trapping
+  - spectral simulation
+  - DMPO
+preferred-citation:
+  type: article
+  title: "Simulation of Multiple Isotropic Spin-Trap EPR Spectra"
+  authors:
+    - family-names: Duling
+      given-names: David R.
+  journal: "Journal of Magnetic Resonance, Series B"
+  volume: 104
+  issue: 2
+  start: 105
+  end: 110
+  year: 1994
+  doi: 10.1006/jmrb.1994.1062
